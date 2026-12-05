@@ -251,6 +251,50 @@ impl Env {
     }
 }
 
+/// Create a synthetic Contacts store under the test home. `source` puts it in
+/// `Sources/<source>/` like an iCloud/Exchange account; `None` is "On My Mac".
+/// `people` are (first, last, phone-or-email) tuples.
+pub fn add_contacts_store(
+    home: &Path,
+    source: Option<&str>,
+    people: &[(&str, &str, &str)],
+) -> PathBuf {
+    let mut dir = home.join("Library/Application Support/AddressBook");
+    if let Some(src) = source {
+        dir = dir.join("Sources").join(src);
+    }
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("AddressBook-v22.abcddb");
+    let conn = Connection::open(&path).unwrap();
+    let sql = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contacts_schema.sql"),
+    )
+    .unwrap();
+    conn.execute_batch(&sql).unwrap();
+    for (i, (first, last, handle)) in people.iter().enumerate() {
+        let pk = i as i64 + 1;
+        conn.execute(
+            "INSERT INTO ZABCDRECORD (Z_PK, Z_ENT, ZFIRSTNAME, ZLASTNAME) VALUES (?1, 19, ?2, ?3)",
+            params![pk, first, last],
+        )
+        .unwrap();
+        if handle.contains('@') {
+            conn.execute(
+                "INSERT INTO ZABCDEMAILADDRESS (ZOWNER, ZADDRESS) VALUES (?1, ?2)",
+                params![pk, handle],
+            )
+            .unwrap();
+        } else {
+            conn.execute(
+                "INSERT INTO ZABCDPHONENUMBER (ZOWNER, ZFULLNUMBER) VALUES (?1, ?2)",
+                params![pk, handle],
+            )
+            .unwrap();
+        }
+    }
+    path
+}
+
 pub fn set_mode(p: &Path, mode: u32) {
     fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
 }

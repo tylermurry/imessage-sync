@@ -61,12 +61,37 @@ pub struct Message {
     pub guid: String,
     pub timestamp_ms: Option<i64>,
     pub direction: Direction,
+    /// Raw handle (phone number or email) of an incoming message's sender.
     pub sender: Option<String>,
+    /// Contact name for `sender`, when contacts lookup is enabled and matches.
+    pub sender_name: Option<String>,
     pub service: Option<String>,
     pub kind: Kind,
     pub body: Body,
     pub attachments: Vec<Attachment>,
     pub has_attachments_flag: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Participant {
+    /// Raw handle (phone number or email).
+    pub handle: String,
+    /// Contact name, when contacts lookup is enabled and matches.
+    pub name: Option<String>,
+}
+
+impl Participant {
+    pub fn new(handle: impl Into<String>) -> Participant {
+        Participant {
+            handle: handle.into(),
+            name: None,
+        }
+    }
+
+    /// Name if known, otherwise the handle.
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.handle)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -77,7 +102,7 @@ pub struct Conversation {
     pub display_name: Option<String>,
     pub chat_identifier: Option<String>,
     pub is_group: Option<bool>,
-    pub participants: Vec<String>,
+    pub participants: Vec<Participant>,
 }
 
 impl Conversation {
@@ -91,10 +116,15 @@ impl Conversation {
             return n.clone();
         }
         if self.is_group != Some(true) && self.participants.len() == 1 {
-            return self.participants[0].clone();
+            return self.participants[0].label().to_string();
         }
         if !self.participants.is_empty() {
-            return self.participants.join(", ");
+            return self
+                .participants
+                .iter()
+                .map(Participant::label)
+                .collect::<Vec<_>>()
+                .join(", ");
         }
         self.chat_identifier
             .clone()
@@ -138,7 +168,8 @@ fn resolve_body(text: Option<String>, attributed: Option<&[u8]>, stats: &mut Bui
     }
 }
 
-fn chat_conversation(chat: &ChatRow, participants: Vec<String>) -> Conversation {
+fn chat_conversation(chat: &ChatRow, handles: Vec<String>) -> Conversation {
+    let participants: Vec<Participant> = handles.into_iter().map(Participant::new).collect();
     let is_group = match chat.style {
         Some(43) => Some(true),
         Some(45) => Some(false),
@@ -190,6 +221,7 @@ pub fn build_batches(raw: RawRange, stats: &mut BuildStats) -> Vec<ConversationB
                 Direction::Incoming
             },
             sender: row.sender_handle.clone(),
+            sender_name: None,
             service: row.service,
             kind,
             body: resolve_body(row.text, row.attributed_body.as_deref(), stats),
@@ -264,5 +296,21 @@ fn safe_basename(name: &str) -> Option<String> {
         None
     } else {
         Some(base.to_string())
+    }
+}
+
+/// Fill in contact names for senders and participants. Raw handles are kept.
+pub fn apply_contacts(batches: &mut [ConversationBatch], book: &crate::contacts::ContactBook) {
+    for b in batches {
+        for p in &mut b.conversation.participants {
+            p.name = book.name_for(&p.handle).map(str::to_string);
+        }
+        for m in &mut b.messages {
+            m.sender_name = m
+                .sender
+                .as_deref()
+                .and_then(|h| book.name_for(h))
+                .map(str::to_string);
+        }
     }
 }

@@ -24,5 +24,9 @@ reconciliation_window_hours = 24
 # first run (explicit opt-in; can create many files).
 initial_sync = "from_now"
 
+# Show names from your Mac's Contacts instead of raw phone numbers/emails.
+# Names appear only in the exported files. Set to false to always show numbers.
+use_contacts = true
+
 # error, warn, info, debug, or trace. Logs never contain message content.
 log_level = "info"

@@ -41,9 +41,8 @@ Exported for each new message, when the Mac's Messages database has it:
 
 - the text, including Unicode, emoji, multi-line text and Markdown characters, kept exactly as written
 - the timestamp, in UTC ISO 8601 format (for example `2026-12-05T16:42:00Z`)
-- the sender (phone number or email) or `Me`, and whether the message was incoming or outgoing
+- the sender or `Me`, and whether the message was incoming or outgoing. Senders and participants show by name when they are in this Mac's Contacts (for example `Jane Doe (+15550100001)`); everyone else shows as their phone number or email. The participants list shows both name and number.
 - the conversation: its ID, name, type (direct or group) and participants
-- a metadata line with the message GUID, so later tools can remove duplicates
 
 Not exported, or only partly (see [Limitations](#12-privacy-and-limitations)):
 
@@ -59,6 +58,7 @@ Not exported, or only partly (see [Limitations](#12-privacy-and-limitations)):
 - Message content is stored in **only one place the app manages: the Markdown files in your output folder.** Treat that folder as sensitive, and if you sync it to a cloud service, think about who can access that service.
 - `~/.imessage-sync/` holds the program, `config.toml`, `state.json`, the install scripts and an empty lock file. `state.json` holds only message ROW IDs, message GUIDs, hashed conversation keys and timestamps. It holds no text, names, phone numbers, participants or attachment information.
 - Logs (on stderr) contain only counts and status. They never contain message text, previews, senders, phone numbers or attachment names. No log files are written by default.
+- Contact names (when `use_contacts` is on) are read **read-only** from `~/Library/Application Support/AddressBook/` and written only into the exported Markdown, never into `state.json`, logs or file names.
 - Apple's database at `~/Library/Messages/chat.db` is opened **read-only** and is never modified. The program creates no extra files next to it.
 - Temporary export files are created only inside your output folder. They are never placed in `/tmp`.
 
@@ -221,12 +221,12 @@ The installer:
 
 ```sh
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.local.imessage-sync.plist"
-launchctl kickstart -k "gui/$(id -u)/com.local.imessage-sync"
+launchctl kickstart "gui/$(id -u)/com.local.imessage-sync"
 ```
 
 **You don't need to run these two `launchctl` commands yourself** when `install.sh` succeeds. They're shown for troubleshooting only. The installer doesn't need `sudo`, and it's safe to run more than once.
 
-The agent runs whenever you're logged in. It starts at login, checks for new messages every `poll_interval_seconds` (60 by default), and restarts automatically after a crash, waiting at least 60 seconds first.
+The agent runs whenever you're logged in. It starts at login, checks for new messages every `poll_interval_seconds` (60 by default), and restarts automatically after a crash, waiting at least 10 seconds first.
 
 ### 9. Check that it is working
 
@@ -279,7 +279,7 @@ This also deletes `state.json`. If you install again later, the next first run s
 - **Messages on the Mac may be incomplete or late.** iMessage, SMS and RCS reach the Mac only through Apple's sync (step 5). Messages Apple never delivers to the Mac can't be exported.
 - **Not real time:** new messages are picked up on the next check (every 60 seconds by default) after they reach the Mac's database, and only while you're logged in.
 - **Edits, unsends and reactions** are limited in v1 (see [What is exported](#what-is-exported-and-what-is-not)). **Attachments** are recorded by name only.
-- **At least once, not exactly once:** in rare failures (see [Recovery](#recovery-and-reset)) a message can be exported twice. It's never silently skipped. Each entry has a GUID, so you can remove duplicates later.
+- **At least once, not exactly once:** in rare failures (see [Recovery](#recovery-and-reset)) a message can be exported twice. It's never silently skipped. A duplicate has the same timestamp, sender and text as the original.
 - **Messages in more than one conversation:** a message linked to several conversations is written into **each** of those conversations' files. A message the database links to no conversation goes into a conversation with ID `unassigned:<sender>`.
 - **Deleted exports are not recreated.** Another program may process and delete files in the output folder. iMessage Sync won't write them again.
 
@@ -290,35 +290,21 @@ This also deletes `state.json`. If you install again later, the next first run s
 Each file is named `chat-<16 hex characters>_<UTC time>_<random UUID>.md`. The hex part is a hash of the conversation ID, so names never include phone numbers or contact names. Example:
 
 ````markdown
----
-schema_version: 1
-batch_id: "550e8400-e29b-41d4-a716-446655440000"
-conversation_id: "iMessage;+;chat000000000000000001"
-conversation_name: "Family"
-conversation_type: group
-exported_at_utc: "2026-12-05T17:00:00Z"
-message_count: 2
-first_message_utc: "2026-12-05T16:42:00Z"
-last_message_utc: "2026-12-05T16:43:00Z"
----
-
 # Conversation: Family
 
 ## Participants
-- +15550100001
+- Jane Doe (+15550100001)
 - +15550100002
 
 ## Messages
 
-### 2026-12-05T16:42:00Z — +15550100001
-<!-- imessage-sync: {"direction":"incoming","guid":"…","kind":"message","rowid":101,"service":"iMessage","timestamp_ms":1796488920000} -->
+### 2026-12-05T16:42:00Z — Jane Doe
 
 ```text
 Message text.
 ```
 
 ### 2026-12-05T16:43:00Z — Me
-<!-- imessage-sync: {"direction":"outgoing","guid":"…","kind":"message","rowid":102,"service":"iMessage","timestamp_ms":1796488980000} -->
 
 ```text
 Reply text.
@@ -327,12 +313,12 @@ Reply text.
 
 How the format works:
 
-- The YAML front matter can be read by programs. Its strings are always double-quoted and escaped.
-- Each message has a `###` heading with its UTC time and sender, followed by one metadata line (an HTML comment holding JSON) with `guid`, `rowid`, `direction`, `kind`, `service` and `timestamp_ms`.
+- Files are plain transcripts: a title, the participants, then each message. There's no hidden metadata.
+- Each message has a `###` heading with its UTC time and sender (`Me` for messages you sent).
 - Message text sits **verbatim** inside a fenced code block. The fence is always longer than any run of backticks in the text, so message content can't break the file's structure.
 - Within a file, messages are sorted by timestamp, then by database row.
-- Group chats and direct chats are always separate conversations, even with the same people. If Apple doesn't record a conversation's participants, the Participants section is left out.
-- The conversation ID is Apple's `chat.guid`. If that's missing, it falls back to `chat-rowid:<n>`.
+- Group chats and direct chats are always separate conversations, even with the same people, and get different file-name prefixes. If Apple doesn't record a conversation's participants, the Participants section is left out.
+- The file-name prefix is a hash of Apple's conversation ID (`chat.guid`, or `chat-rowid:<n>` if that's missing), so every file from the same conversation starts with the same `chat-…` prefix.
 
 ## Configuration reference
 
@@ -345,6 +331,7 @@ How the format works:
 | `recent_guid_limit` | `100` | How many recently exported message IDs to remember, so a retry after an interrupted cycle skips them. |
 | `reconciliation_window_hours` | `24` | Reserved. v1 exports only newly added messages (edits aren't re-exported). |
 | `initial_sync` | `"from_now"` | `"from_now"`: the first run records a baseline only. `"all_history"`: the first run exports every message already on this Mac. |
+| `use_contacts` | `true` | Look up names in this Mac's Contacts (read-only, covered by the same Full Disk Access). Numbers are matched on their digits, ignoring formatting and a missing country code; a number that matches two different names is left as a number. |
 | `log_level` | `"info"` | `error`, `warn`, `info`, `debug` or `trace`. Logs never contain message content. |
 | `messages_db_path` | `~/Library/Messages/chat.db` | Advanced/testing only. |
 

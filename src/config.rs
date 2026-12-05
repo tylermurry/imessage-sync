@@ -25,6 +25,8 @@ pub struct Config {
     pub initial_sync: InitialSync,
     pub log_level: tracing::Level,
     pub messages_db_path: PathBuf,
+    /// Show names from the Mac's Contacts instead of raw numbers/emails.
+    pub use_contacts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,7 @@ struct RawConfig {
     reconciliation_window_hours: Option<u64>,
     initial_sync: Option<String>,
     log_level: Option<String>,
+    use_contacts: Option<bool>,
     /// Advanced/testing: alternative Messages database path.
     messages_db_path: Option<String>,
 }
@@ -161,6 +164,7 @@ pub fn parse_str(text: &str, paths: &AppPaths) -> Result<Config, ConfigError> {
         initial_sync,
         log_level,
         messages_db_path,
+        use_contacts: raw.use_contacts.unwrap_or(true),
     })
 }
 
@@ -238,6 +242,7 @@ mod tests {
         assert_eq!(c.recent_guid_limit, 100);
         assert_eq!(c.reconciliation_window_hours, 24);
         assert_eq!(c.initial_sync, InitialSync::FromNow);
+        assert!(c.use_contacts);
         assert_eq!(
             c.messages_db_path,
             PathBuf::from("/Users/test/Library/Messages/chat.db")

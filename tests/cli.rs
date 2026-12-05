@@ -29,6 +29,7 @@ fn version_matches_cargo() {
 #[test]
 fn logs_and_output_never_contain_message_content() {
     let env = Env::new(Fixture::Modern);
+    common::add_contacts_store(env.home(), None, &[("Jane", "Secretname", "+15550100001")]);
     let first = run(&env, &["export-once"]);
     assert!(
         first.status.success(),
@@ -60,6 +61,7 @@ fn logs_and_output_never_contain_message_content() {
         "5550100001",
         "friend@example.com",
         "IMG_SECRET",
+        "Secretname",
         "Family",
     ] {
         assert!(

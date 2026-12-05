@@ -177,7 +177,7 @@ ensure_full_disk_access() {
         open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" >/dev/null 2>&1 || true
         open -R "$BINARY" >/dev/null 2>&1 || true
         read -r -p "Press Return when done... " _ || true
-        "$LAUNCHCTL" kickstart -k "$SERVICE" >/dev/null 2>&1 || true
+        "$LAUNCHCTL" kickstart "$SERVICE" >/dev/null 2>&1 || true
         sleep 3
         agent_lacks_access || { say "Access granted."; return 0; }
         say "Still no access."
@@ -205,7 +205,10 @@ do_install() {
     if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST"; then
         fail "launchctl bootstrap failed. See README \"Troubleshooting\"."
     fi
-    "$LAUNCHCTL" kickstart -k "$SERVICE" || fail "launchctl kickstart failed"
+    # bootstrap already starts the agent (RunAtLoad). Plain kickstart (no -k)
+    # only starts it if it is not running; -k would kill the fresh process and
+    # then wait out launchd's restart throttle.
+    "$LAUNCHCTL" kickstart "$SERVICE" || fail "launchctl kickstart failed"
     ensure_full_disk_access
     remove_extracted_copy
     say ""

@@ -136,7 +136,7 @@ fn install_is_idempotent_and_uninstall_keeps_data() {
         "bootstrap gui/{uid} {}/Library/LaunchAgents/com.local.imessage-sync.plist",
         home_real.display()
     )));
-    assert!(log(&s).contains(&format!("kickstart -k gui/{uid}/com.local.imessage-sync")));
+    assert!(log(&s).contains(&format!("kickstart gui/{uid}/com.local.imessage-sync")));
 
     // user edits config and the app creates state; reinstall/upgrade keeps both
     fs::write(

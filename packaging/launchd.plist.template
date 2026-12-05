@@ -31,7 +31,7 @@
         <false/>
     </dict>
     <key>ThrottleInterval</key>
-    <integer>60</integer>
+    <integer>10</integer>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>LowPriorityIO</key>

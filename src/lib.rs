@@ -5,6 +5,7 @@
 
 pub mod attributed;
 pub mod config;
+pub mod contacts;
 pub mod db;
 pub mod doctor;
 pub mod export;

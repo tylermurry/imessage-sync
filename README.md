@@ -50,6 +50,7 @@ To update, download and unzip the new version, then run step 3 again. Your setti
 
 - **Only messages on your Mac are saved.** To get texts from your iPhone (green bubbles), turn on Messages in iCloud and Text Message Forwarding on the iPhone.
 - **Your saved files are private.** If the folder syncs to a cloud service, that service has a copy too.
+- **Names come from your Mac's Contacts.** People in your contacts show by name; everyone else shows as their number. Set `use_contacts = false` in `~/.imessage-sync/config.toml` to always show numbers.
 - **Photos and attachments aren't copied.** Only their names are listed.
 - **Edits, unsends and deleted messages aren't updated** after a message is saved.
 - **You can delete or move the saved files freely.** They won't be recreated.

@@ -10,6 +10,7 @@
 //! (duplicates are possible; loss is not).
 
 use crate::config::{self, Config, InitialSync};
+use crate::contacts::ContactBook;
 use crate::db::{DbError, DbMeta, MessagesDb};
 use crate::fsutil;
 use crate::markdown;
@@ -118,7 +119,7 @@ fn batch_file_name(conv_key: &str, now_ms: i64, batch_id: &str) -> String {
 fn publish_batch(out_dir: &Path, batch: &ConversationBatch) -> io::Result<PathBuf> {
     let batch_id = fsutil::random_uuid_v4()?;
     let now = now_unix_ms();
-    let body = markdown::render(&batch.conversation, &batch.messages, &batch_id, now);
+    let body = markdown::render(&batch.conversation, &batch.messages);
     let name = batch_file_name(&batch.conversation.key(), now, &batch_id);
     fsutil::publish_file(out_dir, &name, body.as_bytes())
 }
@@ -217,6 +218,19 @@ pub fn run_cycle(
     }
     batches.retain(|b| !b.messages.is_empty());
 
+    if cfg.use_contacts && !batches.is_empty() {
+        let (book, r) = ContactBook::load_for_home(&paths.home);
+        if r.stores_failed > 0 || (r.stores_found == 0 && r.permission_denied) {
+            warn_contacts_once(&r);
+        }
+        debug!(
+            stores = r.stores_read,
+            contacts = r.contacts,
+            "contacts loaded"
+        );
+        model::apply_contacts(&mut batches, &book);
+    }
+
     let mut published_keys: Vec<String> = Vec::new();
     let mut checkpoints: Vec<(String, ConversationCheckpoint)> = Vec::new();
     for batch in &batches {
@@ -281,6 +295,23 @@ pub fn run_cycle(
         "export cycle complete"
     );
     Ok(report)
+}
+
+/// Contacts problems are not fatal (export continues with raw numbers), so
+/// only warn once per process instead of every poll.
+fn warn_contacts_once(r: &crate::contacts::LoadReport) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if WARNED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if r.permission_denied {
+        warn!("cannot read Contacts (permission denied); exporting phone numbers/emails instead of names");
+    } else {
+        warn!(
+            failed = r.stores_failed,
+            "some Contacts databases could not be read; names may be missing"
+        );
+    }
 }
 
 /// Record the dedup keys of already-published batches without advancing the

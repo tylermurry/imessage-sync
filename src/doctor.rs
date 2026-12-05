@@ -268,6 +268,37 @@ pub fn run_doctor(paths: &AppPaths) -> Vec<Check> {
         )),
     }
 
+    // Contacts (optional).
+    if cfg.as_ref().is_some_and(|c| c.use_contacts) {
+        let (_, r) = crate::contacts::ContactBook::load_for_home(&paths.home);
+        let (status, detail) = if r.stores_read > 0 {
+            (
+                Status::Ok,
+                format!(
+                    "{} contact(s) with phone numbers or emails; names will replace raw numbers",
+                    r.contacts
+                ),
+            )
+        } else if r.permission_denied {
+            (
+                Status::Warn,
+                "cannot read Contacts from here (Terminal may lack Full Disk Access); exports will show phone numbers instead of names".to_string(),
+            )
+        } else if r.stores_found == 0 {
+            (
+                Status::Warn,
+                "no Contacts found on this Mac; exports will show phone numbers. Turn on Contacts in iCloud on this Mac to get names.".to_string(),
+            )
+        } else {
+            (
+                Status::Warn,
+                "Contacts database layout not recognized; exports will show phone numbers"
+                    .to_string(),
+            )
+        };
+        checks.push(check(status, "Contacts", detail));
+    }
+
     // State.
     match state::load(&paths.state_path()) {
         Ok(None) => checks.push(check(

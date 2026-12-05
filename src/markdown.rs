@@ -1,45 +1,15 @@
-//! Rendering of one immutable Markdown batch.
+//! Rendering of one immutable Markdown batch: a plain, readable transcript
+//! (title, participants, then one timestamped heading per message). No
+//! machine metadata is written.
 //!
-//! Structural safety: YAML strings are double-quoted with every non-printable
-//! character escaped; headings and list items are forced onto one line; message
-//! bodies are placed in fenced code blocks whose fence is longer than any
-//! backtick run inside the text, so message content can never forge headings,
-//! front matter, or terminate its own block. Text inside the fence is verbatim.
+//! Structural safety: headings and list items are forced onto one line, and
+//! message bodies are placed in fenced code blocks whose fence is longer than
+//! any backtick run inside the text, so message content can never forge
+//! headings or terminate its own block. Text inside the fence is verbatim.
 
 use crate::model::{Body, Conversation, Message};
 use crate::timeutil::format_iso_utc;
 use std::fmt::Write;
-
-pub const MARKDOWN_SCHEMA_VERSION: u32 = 1;
-
-fn yaml_printable(c: char) -> bool {
-    matches!(c as u32,
-        0x20..=0x7E | 0x85 | 0xA0..=0xD7FF | 0xE000..=0xFEFE | 0xFF00..=0xFFFD | 0x10000..=0x10FFFF)
-}
-
-/// Quote a string as a YAML double-quoted scalar.
-pub fn yaml_quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if yaml_printable(c) => out.push(c),
-            c if (c as u32) <= 0xFFFF => {
-                let _ = write!(out, "\\u{:04X}", c as u32);
-            }
-            c => {
-                let _ = write!(out, "\\U{:08X}", c as u32);
-            }
-        }
-    }
-    out.push('"');
-    out
-}
 
 /// Collapse a value onto a single line for headings/list items.
 pub fn single_line(s: &str) -> String {
@@ -105,76 +75,30 @@ fn sender_label(m: &Message) -> String {
     match m.direction {
         crate::model::Direction::Outgoing => "Me".to_string(),
         crate::model::Direction::Incoming => m
-            .sender
+            .sender_name
             .as_deref()
+            .or(m.sender.as_deref())
             .map(single_line)
             .unwrap_or_else(|| "Unknown sender".to_string()),
     }
 }
 
-fn metadata_comment(m: &Message) -> String {
-    let mut meta = serde_json::Map::new();
-    meta.insert("guid".into(), m.guid.clone().into());
-    meta.insert("rowid".into(), m.rowid.into());
-    meta.insert("direction".into(), m.direction.as_str().into());
-    meta.insert("kind".into(), m.kind.as_str().into());
-    if let Some(s) = &m.service {
-        meta.insert("service".into(), s.clone().into());
-    }
-    if let Some(ts) = m.timestamp_ms {
-        meta.insert("timestamp_ms".into(), ts.into());
-    }
-    let json = serde_json::Value::Object(meta).to_string();
-    // '>' only occurs inside JSON strings, where > is equivalent; this
-    // guarantees the HTML comment cannot be closed early.
-    format!("<!-- imessage-sync: {} -->", json.replace('>', "\\u003e"))
-}
-
-pub fn render(
-    conv: &Conversation,
-    messages: &[Message],
-    batch_id: &str,
-    exported_at_ms: i64,
-) -> String {
+pub fn render(conv: &Conversation, messages: &[Message]) -> String {
     let mut s = String::new();
-    let conv_type = match conv.is_group {
-        Some(true) => "group",
-        Some(false) => "direct",
-        None => "unknown",
-    };
     let title = conv.title();
-    let _ = writeln!(s, "---");
-    let _ = writeln!(s, "schema_version: {MARKDOWN_SCHEMA_VERSION}");
-    let _ = writeln!(s, "batch_id: {}", yaml_quote(batch_id));
-    let _ = writeln!(s, "conversation_id: {}", yaml_quote(&conv.id));
-    let _ = writeln!(s, "conversation_name: {}", yaml_quote(&title));
-    let _ = writeln!(s, "conversation_type: {conv_type}");
-    let _ = writeln!(
-        s,
-        "exported_at_utc: {}",
-        yaml_quote(&format_iso_utc(exported_at_ms))
-    );
-    let _ = writeln!(s, "message_count: {}", messages.len());
-    let times: Vec<i64> = messages.iter().filter_map(|m| m.timestamp_ms).collect();
-    if let (Some(first), Some(last)) = (times.iter().min(), times.iter().max()) {
-        let _ = writeln!(
-            s,
-            "first_message_utc: {}",
-            yaml_quote(&format_iso_utc(*first))
-        );
-        let _ = writeln!(
-            s,
-            "last_message_utc: {}",
-            yaml_quote(&format_iso_utc(*last))
-        );
-    }
-    let _ = writeln!(s, "---\n");
     let _ = writeln!(s, "# Conversation: {}\n", single_line(&title));
 
     if !conv.participants.is_empty() {
         let _ = writeln!(s, "## Participants");
         for p in &conv.participants {
-            let _ = writeln!(s, "- {}", single_line(p));
+            match &p.name {
+                Some(name) => {
+                    let _ = writeln!(s, "- {} ({})", single_line(name), single_line(&p.handle));
+                }
+                None => {
+                    let _ = writeln!(s, "- {}", single_line(&p.handle));
+                }
+            }
         }
         s.push('\n');
     }
@@ -185,8 +109,7 @@ pub fn render(
             .timestamp_ms
             .map(format_iso_utc)
             .unwrap_or_else(|| "unknown-time".to_string());
-        let _ = writeln!(s, "### {when} — {}", sender_label(m));
-        let _ = writeln!(s, "{}\n", metadata_comment(m));
+        let _ = writeln!(s, "### {when} — {}\n", sender_label(m));
         match &m.body {
             Body::Text(t) => s.push_str(&fenced(t)),
             Body::NoText => {
@@ -237,13 +160,6 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn yaml_quoting() {
-        assert_eq!(yaml_quote("a\"b\\c\nd"), "\"a\\\"b\\\\c\\nd\"");
-        assert_eq!(yaml_quote("\u{0007}\u{FEFF}"), "\"\\u0007\\uFEFF\"");
-        assert_eq!(yaml_quote("日本 👋"), "\"日本 👋\"");
-    }
 
     #[test]
     fn fence_outgrows_backticks() {

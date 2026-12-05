@@ -17,7 +17,21 @@ fn baseline_all_history(env: &Env) {
     env.write_config("initial_sync = \"all_history\"");
 }
 
-/// Strip the front matter and return the `### ` message headings in order.
+/// (file name, contents) of the single exported file containing `needle`.
+fn file_with(env: &Env, needle: &str) -> (String, String) {
+    env.md_files()
+        .into_iter()
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                fs::read_to_string(&p).unwrap(),
+            )
+        })
+        .find(|(_, md)| md.contains(needle))
+        .unwrap()
+}
+
+/// The `### ` message headings in order.
 fn headings(md: &str) -> Vec<String> {
     md.lines()
         .filter(|l| l.starts_with("### "))
@@ -76,14 +90,13 @@ fn two_messages_in_one_chat_produce_one_file() {
     let files = env.md_files();
     assert_eq!(files.len(), 1);
     let md = fs::read_to_string(&files[0]).unwrap();
-    assert!(md.contains("message_count: 2"));
+    // a clean transcript: title first, no front matter or metadata comments
+    assert!(md.starts_with("# Conversation: +15550100001\n"), "{md}");
+    assert!(!md.contains("<!--") && !md.contains("---") && !md.contains("G-A"));
     let h = headings(&md);
     assert_eq!(h.len(), 2);
     assert_eq!(h[0], "### 2026-12-05T16:42:00Z — +15550100001");
     assert_eq!(h[1], "### 2026-12-05T16:43:00Z — Me");
-    assert!(md.contains("\"direction\":\"incoming\""));
-    assert!(md.contains("\"direction\":\"outgoing\""));
-    assert!(md.contains("\"guid\":\"G-A\""));
     // filename shape: chat-<16 hex>_<compact utc>_<uuid>.md, no raw identifiers
     let name = files[0].file_name().unwrap().to_string_lossy().into_owned();
     assert!(name.starts_with(&conversation_key("iMessage;-;+15550100001")));
@@ -104,19 +117,18 @@ fn separate_chats_produce_separate_files_and_group_identity_is_kept() {
     env.insert(Msg::new("G-SMS", "sms hello", 3, 4));
     let report = env.cycle().unwrap();
     assert_eq!(report.files_published, 3);
-    let all = env.md_contents();
-    let group = all.iter().find(|m| m.contains("group hello")).unwrap();
-    assert!(group.contains("conversation_id: \"iMessage;+;chat000000000000000001\""));
-    assert!(group.contains("conversation_name: \"Family\""));
-    assert!(group.contains("conversation_type: group"));
+    // conversation identity is carried by the hashed file-name prefix
+    let (group_name, group) = file_with(&env, "group hello");
+    assert!(group_name.starts_with(&conversation_key("iMessage;+;chat000000000000000001")));
     assert!(group.contains("# Conversation: Family"));
     assert!(group.contains("- +15550100002") && group.contains("- friend@example.com"));
     assert!(!group.contains("direct hello"));
-    let dm = all.iter().find(|m| m.contains("direct hello")).unwrap();
-    assert!(dm.contains("conversation_type: direct"));
-    assert!(dm.contains("conversation_id: \"iMessage;-;+15550100001\""));
-    let sms = all.iter().find(|m| m.contains("sms hello")).unwrap();
-    assert!(sms.contains("conversation_id: \"SMS;-;+15550100001\""));
+    let (dm_name, dm) = file_with(&env, "direct hello");
+    assert!(dm_name.starts_with(&conversation_key("iMessage;-;+15550100001")));
+    assert!(!dm.contains("group hello"));
+    // same number over SMS is a separate conversation
+    let (sms_name, _) = file_with(&env, "sms hello");
+    assert!(sms_name.starts_with(&conversation_key("SMS;-;+15550100001")));
 }
 
 #[test]
@@ -142,9 +154,9 @@ fn message_without_chat_is_not_lost() {
     m.chats.clear();
     env.insert(m);
     env.cycle().unwrap();
-    let all = env.md_contents().join("\n");
-    assert!(all.contains("orphaned text"));
-    assert!(all.contains("conversation_id: \"unassigned:+15550100001\""));
+    let (name, md) = file_with(&env, "orphaned text");
+    assert!(name.starts_with(&conversation_key("unassigned:+15550100001")));
+    assert!(md.contains("# Conversation: Messages without a conversation"));
 }
 
 // 5
@@ -180,7 +192,7 @@ fn equal_timestamps_do_not_drop_messages_and_order_by_rowid() {
     assert!(pos("earliest") < pos("same time one"));
     assert!(pos("same time one") < pos("same time two"));
     assert!(pos("same time two") < pos("same time three"));
-    assert!(md.contains("message_count: 4"));
+    assert_eq!(headings(&md).len(), 4);
 }
 
 // 7
@@ -434,8 +446,8 @@ fn unicode_markdown_and_multiline_text_remain_intact() {
     env.cycle().unwrap();
     let md = env.md_contents().remove(0);
     assert!(md.contains(tricky), "text must appear verbatim");
-    // structure: exactly one front matter block and two real headings
-    assert!(md.starts_with("---\n"));
+    // structure: the title comes first and there are exactly two real headings
+    assert!(md.starts_with("# Conversation: "));
     let real_headings: Vec<_> = headings(&md)
         .into_iter()
         .filter(|h| h.starts_with("### 2026"))
@@ -444,8 +456,8 @@ fn unicode_markdown_and_multiline_text_remain_intact() {
     // the injected heading only occurs inside a fence that is longer than any
     // backtick run in the text
     assert!(md.contains("````text\n"));
-    let fm_end = md[4..].find("\n---\n").unwrap();
-    assert!(!md[..fm_end + 4].contains("Fake heading"));
+    let fence_start = md.find("````text\n").unwrap();
+    assert!(!md[..fence_start].contains("Fake heading"));
 }
 
 #[test]
@@ -475,7 +487,8 @@ fn rich_text_and_missing_text_handling() {
         .contains("_[Text unavailable: rich-text body could not be decoded by imessage-sync v1]_"));
     assert!(!md.contains("garbage-no-marker"));
     assert!(md.contains("_[No text: attachment only]_"));
-    assert!(md.contains("\"kind\":\"reaction\""));
+    // reactions are exported like any other message
+    assert!(md.contains("Loved “hi”"));
 }
 
 // 15
@@ -589,7 +602,7 @@ fn doctor_reports_denied_database_and_unwritable_output() {
     assert!(
         healthy
             .iter()
-            .filter(|c| c.name != "LaunchAgent" && c.name != "executable" && c.name != "state")
+            .filter(|c| { !matches!(c.name, "LaunchAgent" | "executable" | "state" | "Contacts") })
             .all(|c| c.status == Status::Ok),
         "{healthy:?}"
     );
