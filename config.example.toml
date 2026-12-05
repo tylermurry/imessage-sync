@@ -1,0 +1,28 @@
+# imessage-sync configuration. Lives at ~/.imessage-sync/config.toml.
+#
+# REQUIRED: replace the placeholder below with a local folder for exported
+# Markdown files. imessage-sync will not collect anything until you do.
+# Example:  output_dir = "~/Documents/iMessageSyncOutput"
+# If you use folder-sync software (Google Drive for desktop, Dropbox, iCloud
+# Drive, ...) you may point this at a folder that software syncs. That is
+# optional; imessage-sync itself never talks to any cloud service.
+output_dir = "~/CHANGE_ME/iMessageSyncOutput"
+
+# Seconds between checks for new messages (5-86400).
+poll_interval_seconds = 60
+
+# How many recently exported message IDs to remember for duplicate
+# suppression after an interrupted cycle (IDs only, never content).
+recent_guid_limit = 100
+
+# Reserved. v1 exports newly inserted messages only; edits/unsends of already
+# exported messages are not re-exported (see README "Limitations").
+reconciliation_window_hours = 24
+
+# "from_now" (default): the first run records a baseline and exports nothing
+# historical. "all_history": export every message already on this Mac on the
+# first run (explicit opt-in; can create many files).
+initial_sync = "from_now"
+
+# error, warn, info, debug, or trace. Logs never contain message content.
+log_level = "info"

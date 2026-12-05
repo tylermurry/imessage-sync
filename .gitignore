@@ -1,0 +1,38 @@
+# Build output
+/target/
+/dist/
+
+# Runtime state and private configuration (never commit)
+state.json
+config.toml
+!config.example.toml
+*.lock
+!Cargo.lock
+
+# Exported messages and any Messages databases
+*.md.tmp
+.imessage-sync-tmp-*
+/output/
+/exports/
+chat.db
+chat.db-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+
+# Exported Markdown outside of documentation
+/*.md
+!/README.md
+!/SECURITY.md
+!/CONTRIBUTING.md
+!/CHANGELOG.md
+
+# macOS / editors / secrets
+.DS_Store
+*.swp
+.idea/
+.vscode/
+.env
+*.pem
+*.key
