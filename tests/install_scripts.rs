@@ -38,7 +38,23 @@ fn setup() -> Setup {
     fs::create_dir_all(&home).unwrap();
     // simulate the extracted ZIP somewhere else (e.g. ~/Downloads)
     let extracted = tmp.path().join("Downloads/.imessage-sync");
-    fs::create_dir_all(&extracted).unwrap();
+    populate_download(&extracted, &tmp.path().join("Out"));
+    let fake = tmp.path().join("fake-launchctl");
+    fs::write(&fake, FAKE_LAUNCHCTL).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
+    Setup {
+        log: tmp.path().join("launchctl.log"),
+        state: tmp.path().join("loaded"),
+        _tmp: tmp,
+        home,
+        extracted,
+        fake,
+    }
+}
+
+/// Simulate unzipping a release download.
+fn populate_download(extracted: &Path, out: &Path) {
+    fs::create_dir_all(extracted).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     copy(
         Path::new(env!("CARGO_BIN_EXE_imessage-sync")),
@@ -55,23 +71,11 @@ fn setup() -> Setup {
     );
     copy(&root.join("README.md"), &extracted.join("README.md"), 0o644);
     copy(&root.join("LICENSE"), &extracted.join("LICENSE"), 0o644);
-    let out = tmp.path().join("Out");
     fs::write(
         extracted.join("config.toml"),
         format!("output_dir = \"{}\"\n", out.display()),
     )
     .unwrap();
-    let fake = tmp.path().join("fake-launchctl");
-    fs::write(&fake, FAKE_LAUNCHCTL).unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    Setup {
-        log: tmp.path().join("launchctl.log"),
-        state: tmp.path().join("loaded"),
-        _tmp: tmp,
-        home,
-        extracted,
-        fake,
-    }
 }
 
 fn run_script(s: &Setup, script: &Path, args: &[&str]) -> Output {
@@ -109,6 +113,7 @@ fn install_is_idempotent_and_uninstall_keeps_data() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(app.join("imessage-sync").is_file());
+    assert!(!s.extracted.exists(), "unzipped download is cleaned up");
     assert!(s.state.exists(), "agent loaded");
     let text = fs::read_to_string(&plist).unwrap();
     let home_real = fs::canonicalize(&s.home).unwrap();
@@ -148,6 +153,7 @@ fn install_is_idempotent_and_uninstall_keeps_data() {
     )
     .unwrap();
     fs::write(&s.log, "").unwrap();
+    populate_download(&s.extracted, &s.home.join("ignored"));
     let out = run_script(&s, &s.extracted.join("install.sh"), &["install"]);
     assert!(
         out.status.success(),

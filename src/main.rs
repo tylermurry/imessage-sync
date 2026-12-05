@@ -1,6 +1,7 @@
 //! `imessage-sync` command-line entry point.
 
 use imessage_sync::config::{self, Config};
+use imessage_sync::db::DbError;
 use imessage_sync::doctor::{self, Status};
 use imessage_sync::export::{self, SyncError};
 use imessage_sync::lock;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 use tracing::{error, info, warn};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Exit code of `run` when macOS denies access to the Messages database.
+const EXIT_NO_ACCESS: u8 = 77;
 
 const USAGE: &str = "\
 imessage-sync — export new local Messages as immutable Markdown batches
@@ -190,6 +193,12 @@ fn cmd_run(paths: &AppPaths) -> ExitCode {
         match export::run_cycle(&cfg, paths, signals::flag()) {
             Ok(_) => {}
             Err(SyncError::Interrupted) => break,
+            Err(e @ SyncError::Db(DbError::PermissionDenied(_))) => {
+                // Distinct exit code so install.sh/status can say "grant Full
+                // Disk Access"; launchd restarts the agent (throttled).
+                error!("{e}");
+                return ExitCode::from(EXIT_NO_ACCESS);
+            }
             Err(e @ (SyncError::ResetDetected(_) | SyncError::State(_))) => {
                 error!("{e}");
             }

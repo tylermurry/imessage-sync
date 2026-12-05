@@ -116,3 +116,13 @@ fn invalid_config_is_rejected_with_actionable_error() {
     let out = run(&env, &["check-config"]);
     assert_eq!(out.status.code(), Some(78));
 }
+
+#[test]
+fn run_exits_77_when_messages_access_is_denied() {
+    let env = Env::new(Fixture::Modern);
+    common::set_mode(&env.db_path, 0o000);
+    let out = run(&env, &["run"]);
+    common::set_mode(&env.db_path, 0o644);
+    assert_eq!(out.status.code(), Some(77));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Full Disk Access"));
+}

@@ -68,8 +68,13 @@ impl fmt::Display for AgentState {
                     Some(p) => write!(f, "loaded and running (pid {p})")?,
                     None => write!(f, "loaded, not currently running")?,
                 }
-                if let Some(code) = last_exit {
-                    write!(f, "; last exit: {code}")?;
+                match last_exit.as_deref() {
+                    Some("77") if pid.is_none() => write!(
+                        f,
+                        "; cannot read Messages: give imessage-sync Full Disk Access, then rerun install.sh"
+                    )?,
+                    Some(code) => write!(f, "; last exit: {code}")?,
+                    None => {}
                 }
                 Ok(())
             }
@@ -235,11 +240,23 @@ pub fn run_doctor(paths: &AppPaths) -> Vec<Check> {
                 Err(e) => checks.push(check(Status::Fail, "Messages snapshot", e.to_string())),
             }
         }
-        Err(e @ DbError::PermissionDenied(_)) => checks.push(check(
-            Status::Fail,
-            "Messages database access",
-            format!("{e} If running from Terminal, Terminal also needs Full Disk Access."),
-        )),
+        Err(e @ DbError::PermissionDenied(_)) => {
+            // Full Disk Access is per program: Terminal may lack it while the
+            // background agent (which is what matters) has it.
+            if matches!(agent_state(paths), AgentState::Loaded { pid: Some(_), .. }) {
+                checks.push(check(
+                    Status::Warn,
+                    "Messages database access",
+                    "Terminal can't read Messages, but the background agent is running, so it has access. This is fine.",
+                ));
+            } else {
+                checks.push(check(
+                    Status::Fail,
+                    "Messages database access",
+                    format!("{e} If running from Terminal, Terminal also needs Full Disk Access."),
+                ));
+            }
+        }
         Err(e @ DbError::UnsupportedSchema(_)) => {
             checks.push(check(Status::Ok, "Messages database access", "readable"));
             checks.push(check(Status::Fail, "Messages schema", e.to_string()));

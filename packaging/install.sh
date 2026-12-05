@@ -46,7 +46,6 @@ xml_escape() {
 
 stop_agent() {
     if is_loaded; then
-        say "Stopping the running agent..."
         "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || "$LAUNCHCTL" bootout "$DOMAIN" "$PLIST" 2>/dev/null || true
         for _ in $(seq 1 20); do
             is_loaded || return 0
@@ -65,7 +64,7 @@ copy_files() {
         return 0
     fi
     [[ -f "$src/imessage-sync" ]] || fail "imessage-sync executable not found in $src"
-    say "Copying application files from $src to $APP_DIR ..."
+    say "Installing to $APP_DIR ..."
     mkdir -p "$APP_DIR"
     local f
     for f in imessage-sync install.sh uninstall.sh launchd.plist.template README.md LICENSE; do
@@ -76,10 +75,22 @@ copy_files() {
     done
     if [[ ! -f "$APP_DIR/config.toml" && -f "$src/config.toml" ]]; then
         cp "$src/config.toml" "$APP_DIR/config.toml"
-        say "Installed default config.toml (edit output_dir before the agent can export)."
-    else
-        say "Kept existing config.toml."
     fi
+    COPIED_FROM="$src"
+}
+
+# After installing from an unzipped download, remove that copy so the next
+# download unzips to the same place. Only our own files are removed; the folder
+# itself is kept if anything else is in it.
+remove_extracted_copy() {
+    local src="${COPIED_FROM:-}"
+    [[ -n "$src" && "$(basename "$src")" == ".imessage-sync" ]] || return 0
+    local f
+    for f in imessage-sync install.sh uninstall.sh launchd.plist.template README.md LICENSE config.toml; do
+        rm -f "$src/$f"
+    done
+    rm -f "$src/.DS_Store"
+    rmdir "$src" 2>/dev/null || true
 }
 
 fix_permissions() {
@@ -112,7 +123,66 @@ write_plist() {
     fi
     chmod 644 "$tmp"
     mv -f "$tmp" "$PLIST"
-    say "Wrote $PLIST"
+}
+
+# Ask for the output folder when config.toml still has the placeholder
+# (interactive runs only).
+configure_output_dir() {
+    local cfg="$APP_DIR/config.toml"
+    [[ -f "$cfg" ]] && grep -q 'CHANGE_ME' "$cfg" || return 0
+    [[ -t 0 ]] || return 0
+    local default="~/Documents/iMessageSyncOutput" answer
+    say ""
+    say "Where should your messages be saved?"
+    read -r -p "Press Return for $default, or type/drag a folder here: " answer || answer=""
+    # Trim whitespace, surrounding quotes, and Finder drag-and-drop escapes.
+    answer="${answer#"${answer%%[![:space:]]*}"}"
+    answer="${answer%"${answer##*[![:space:]]}"}"
+    answer="${answer#[\"\']}"; answer="${answer%[\"\']}"
+    answer="${answer//\\ / }"
+    answer="${answer:-$default}"
+    if [[ "$answer" == *'"'* || "$answer" == *'\'* ]]; then
+        fail "folder names containing quotes or backslashes are not supported; edit $cfg by hand"
+    fi
+    local tmp="$cfg.tmp.$$"
+    ANSWER="$answer" awk '/^output_dir[[:space:]]*=/ { print "output_dir = \"" ENVIRON["ANSWER"] "\""; next } { print }' "$cfg" > "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$cfg"
+    say "Messages will be saved to $answer"
+}
+
+# The agent exits with code 77 when macOS denies access to the Messages
+# database (missing Full Disk Access).
+agent_lacks_access() {
+    local info
+    info="$("$LAUNCHCTL" print "$SERVICE" 2>/dev/null)" || return 1
+    grep -Eq 'pid = [0-9]+' <<<"$info" && return 1
+    grep -Eq 'last exit code = 77' <<<"$info"
+}
+
+ensure_full_disk_access() {
+    sleep 3
+    agent_lacks_access || return 0
+    if [[ ! -t 0 ]]; then
+        say "WARNING: imessage-sync cannot read your messages yet. Give it Full Disk Access (see README)."
+        return 0
+    fi
+    local attempt
+    for attempt in 1 2 3; do
+        say ""
+        say "One last step: macOS needs your permission for imessage-sync to read Messages."
+        say "  1. In the System Settings window that just opened (Full Disk Access),"
+        say "     drag 'imessage-sync' from the Finder window into the list."
+        say "  2. Make sure its switch is turned on."
+        open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" >/dev/null 2>&1 || true
+        open -R "$BINARY" >/dev/null 2>&1 || true
+        read -r -p "Press Return when done... " _ || true
+        "$LAUNCHCTL" kickstart -k "$SERVICE" >/dev/null 2>&1 || true
+        sleep 3
+        agent_lacks_access || { say "Access granted."; return 0; }
+        say "Still no access."
+    done
+    say "imessage-sync still cannot read Messages. Run: \"$BINARY\" doctor"
 }
 
 do_install() {
@@ -120,19 +190,27 @@ do_install() {
     copy_files
     [[ -x "$BINARY" || -f "$BINARY" ]] || fail "$BINARY not found"
     fix_permissions
+    # Downloaded files are quarantined; unblock only this app's own folder so
+    # the unsigned (not notarized) binary can run.
+    xattr -dr com.apple.quarantine "$APP_DIR" 2>/dev/null || true
+    configure_output_dir
     if [[ "${1:-}" != "--force" ]]; then
-        if ! "$BINARY" check-config; then
+        if ! "$BINARY" check-config >/dev/null; then
+            "$BINARY" check-config || true
             fail "config.toml is not ready. Edit $APP_DIR/config.toml (set output_dir), then rerun this installer."
         fi
     fi
     write_plist
-    say "Starting the agent..."
+    say "Starting imessage-sync..."
     if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$PLIST"; then
         fail "launchctl bootstrap failed. See README \"Troubleshooting\"."
     fi
     "$LAUNCHCTL" kickstart -k "$SERVICE" || fail "launchctl kickstart failed"
-    say "Installed and started $LABEL."
-    say "Check it with: \"$BINARY\" status"
+    ensure_full_disk_access
+    remove_extracted_copy
+    say ""
+    say "Done. imessage-sync is running in the background and starts automatically when you log in."
+    say "New messages will appear as .md files in your chosen folder within about a minute."
 }
 
 do_uninstall() {
